@@ -25,6 +25,7 @@ import com.example.monitor.LiveMonitorState
 import com.example.ocr.MediaScanUpdate
 import com.example.ocr.VideoOcrProcessor
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -236,14 +237,31 @@ class ForgeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveLiveDetectionsToVault() {
-        val detections = liveMonitorState.value.recentDetections
-        if (detections.isEmpty()) return
         viewModelScope.launch {
-            val added = repository.saveItemsDeduplicated(
-                detections.map { it.toVaultItem(ScanSource.LIVE_MONITOR) }
-            )
-            _statusBanner.value = "Synced $added new item(s) from Live Monitor to Vault."
+            val scans = LiveMonitorBus.beginSavingBatch()
+            if (scans.isEmpty()) return@launch
+            try {
+                val added = repository.saveItemsDeduplicated(
+                    scans.map { it.toVaultItem(ScanSource.LIVE_MONITOR) }
+                )
+                LiveMonitorBus.update { it.copy(scanBatch = it.scanBatch.removeSaved(scans)) }
+                _statusBanner.value = if (added == 0) {
+                    "These scans were already in the Vault."
+                } else {
+                    "Saved $added new item(s) to the Vault."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _statusBanner.value = "Couldn't save the batch. Your scans are still available to retry."
+            } finally {
+                LiveMonitorBus.update { it.copy(scanBatch = it.scanBatch.copy(isSaving = false)) }
+            }
         }
+    }
+
+    fun discardLiveDetection(signature: String) {
+        LiveMonitorBus.update { it.copy(scanBatch = it.scanBatch.discard(signature)) }
     }
 
     fun clearLiveMonitorHistory() {
@@ -252,10 +270,6 @@ class ForgeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setMonitorInterval(intervalMs: Long) {
         LiveMonitorBus.update { it.copy(scanIntervalMs = intervalMs) }
-    }
-
-    fun setMonitorAutoSave(enabled: Boolean) {
-        LiveMonitorBus.update { it.copy(autoSaveToVault = enabled) }
     }
 
     fun setMonitorAutoScan(enabled: Boolean) {

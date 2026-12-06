@@ -118,9 +118,9 @@ fun ScannerScreen(
     onDismissStaging: () -> Unit,
     onSaveManualItem: (VaultItem) -> Unit,
     onSetInterval: (Long) -> Unit,
-    onSetAutoSave: (Boolean) -> Unit,
     onSetAutoScan: (Boolean) -> Unit,
     onSaveLiveDetections: () -> Unit,
+    onDiscardLiveDetection: (String) -> Unit,
     onClearLiveHistory: () -> Unit,
     onUpdateHunters: () -> Unit,
     modifier: Modifier = Modifier
@@ -486,22 +486,6 @@ fun ScannerScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Auto-Log Scanned Gear", style = MaterialTheme.typography.titleSmall, color = ForgeTextPrimary)
-                                Text("Saves unique tooltips straight to local Vault", style = MaterialTheme.typography.bodySmall, color = ForgeTextSecondary)
-                            }
-                            Switch(
-                                checked = liveState.autoSaveToVault,
-                                onCheckedChange = onSetAutoSave,
-                                modifier = Modifier.testTag("monitor_autosave_switch")
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
                                 Text("Continuous Auto-Scan", style = MaterialTheme.typography.titleSmall, color = ForgeTextPrimary)
                                 Text("Turn off to scan only when you tap side tab", style = MaterialTheme.typography.bodySmall, color = ForgeTextSecondary)
                             }
@@ -542,7 +526,7 @@ fun ScannerScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = "Frames: ${liveState.framesAnalyzed} • Logged: ${liveState.itemsLoggedCount}",
+                                        text = "Frames: ${liveState.framesAnalyzed} • Pending: ${liveState.scanBatch.items.size}",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = ArcaneCyan
                                     )
@@ -737,34 +721,39 @@ fun ScannerScreen(
                 }
             }
 
-            // 4. Recent Live Detections Feed OR Atmospheric Empty State
-            if (liveState.recentDetections.isNotEmpty()) {
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Recent Live Monitor Captures (${liveState.recentDetections.size})",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MoltenAmber
-                        )
-                        Row {
-                            if (!liveState.autoSaveToVault) {
-                                TextButton(onClick = onSaveLiveDetections) {
-                                    Text("Sync to Vault", color = ArcaneCyan)
-                                }
-                            }
-                            TextButton(onClick = onClearLiveHistory) {
-                                Text("Clear", color = ForgeTextSecondary)
-                            }
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Live scan batch (${liveState.scanBatch.items.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MoltenAmber
+                    )
+                    Text(
+                        "Review the stats below. Save keeps the remaining scans in your Vault.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ForgeTextSecondary
+                    )
+                    Row {
+                        TextButton(
+                            onClick = onSaveLiveDetections,
+                            enabled = !liveState.scanBatch.isSaving && liveState.scanBatch.items.isNotEmpty()
+                        ) {
+                            Text(if (liveState.scanBatch.isSaving) "Saving…" else "Save to Vault")
+                        }
+                        TextButton(
+                            onClick = onClearLiveHistory,
+                            enabled = !liveState.scanBatch.isSaving
+                        ) {
+                            Text("Clear Batch")
                         }
                     }
                 }
-                items(liveState.recentDetections, key = { it.dedupSignature }) { parsed ->
+            }
+            if (liveState.scanBatch.items.isNotEmpty()) {
+                items(liveState.scanBatch.items, key = { it.dedupSignature }) { parsed ->
                     val eval = remember(parsed) {
                         CommunityMinMaxEngine.evaluateItemRoll(parsed.toVaultItem(ScanSource.LIVE_MONITOR))
                     }
@@ -803,6 +792,12 @@ fun ScannerScreen(
                                 }
                             }
                             StatPillsRow(parsed.stats)
+                            TextButton(
+                                onClick = { onDiscardLiveDetection(parsed.dedupSignature) },
+                                enabled = !liveState.scanBatch.isSaving
+                            ) {
+                                Text("Discard Scan")
+                            }
                         }
                     }
                 }

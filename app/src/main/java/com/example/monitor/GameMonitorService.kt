@@ -65,7 +65,6 @@ class GameMonitorService : Service() {
     private var imageReader: ImageReader? = null
     private var scanLoopJob: Job? = null
 
-    private val sessionSignatures = mutableSetOf<String>()
 
     // Floating side-edge tab overlay fields (when SYSTEM_ALERT_WINDOW is granted)
     private var windowManager: WindowManager? = null
@@ -239,6 +238,7 @@ class GameMonitorService : Service() {
     }
 
     private suspend fun captureAndAnalyzeSingleFrame(force: Boolean) {
+        val captureGeneration = LiveMonitorBus.state.value.scanBatch.generation
         val reader = imageReader ?: return
         val image = try {
             reader.acquireLatestImage()
@@ -294,29 +294,19 @@ class GameMonitorService : Service() {
                 return
             }
 
-            val isNewInSession = sessionSignatures.add(parsed.dedupSignature)
-            val vaultItem = parsed.toVaultItem(ScanSource.LIVE_MONITOR)
-            val rollEval = CommunityMinMaxEngine.evaluateItemRoll(vaultItem)
+            val rollEval = CommunityMinMaxEngine.evaluateItemRoll(parsed.toVaultItem(ScanSource.LIVE_MONITOR))
             val verdict = "${rollEval.gradeLabel} (${rollEval.efficiencyPct}%) • ${rollEval.verdict}"
-
-            var savedIncrement = 0
-            if (LiveMonitorBus.state.value.autoSaveToVault && (isNewInSession || force)) {
-                savedIncrement = repository.saveItemsDeduplicated(listOf(vaultItem))
-            }
-
             LiveMonitorBus.update { state ->
-                val updatedList = if (isNewInSession) {
-                    (listOf(parsed) + state.recentDetections).take(20)
+                if (!state.isRunning || state.scanBatch.generation != captureGeneration) {
+                    state
                 } else {
-                    state.recentDetections
+                    state.copy(
+                        scanBatch = state.scanBatch.record(captureGeneration, parsed),
+                        lastDetectedItem = parsed,
+                        lastDetectedVerdict = verdict,
+                        statusMessage = "Detected ${parsed.name}"
+                    )
                 }
-                state.copy(
-                    itemsLoggedCount = state.itemsLoggedCount + savedIncrement,
-                    lastDetectedItem = parsed,
-                    lastDetectedVerdict = verdict,
-                    recentDetections = updatedList,
-                    statusMessage = "Detected ${parsed.name} [${rollEval.gradeLabel} ${rollEval.efficiencyPct}%]"
-                )
             }
             refreshOverlayAndNotification()
         } catch (e: Exception) {
@@ -454,6 +444,11 @@ class GameMonitorService : Service() {
         }
         gearActionOverlayBtn = lookGearBtn
 
+        val clearBatchBtn = makeMiniButton("Clear Scan Batch", "#2E384B", "#F3F4F6") {
+            LiveMonitorBus.clearDetections()
+            refreshOverlayAndNotification()
+        }
+
         val updateHuntersBtn = makeMiniButton("Update Hunters (Re-Optimize)", "#38BDF8", "#0D0F14") {
             serviceScope.launch { runHunterRosterUpdate() }
         }
@@ -497,6 +492,8 @@ class GameMonitorService : Service() {
         card.addView(lookGearBtn)
         card.addView(spaceView(dp(6)))
         card.addView(updateHuntersBtn)
+        card.addView(spaceView(dp(6)))
+        card.addView(clearBatchBtn)
         card.addView(bottomRow)
 
         container.addView(tab)
@@ -546,6 +543,7 @@ class GameMonitorService : Service() {
     private fun updateOverlayLabels(state: LiveMonitorState) {
         val detail = buildString {
             append(state.statusMessage)
+            append("\n${state.scanBatch.items.size} awaiting review")
             state.lastDetectedVerdict?.let {
                 append("\n")
                 append(it)

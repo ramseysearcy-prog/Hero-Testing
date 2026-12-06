@@ -197,9 +197,9 @@ fun HunterForgeApp(
                     onDismissStaging = viewModel::dismissStaging,
                     onSaveManualItem = viewModel::saveVaultItem,
                     onSetInterval = viewModel::setMonitorInterval,
-                    onSetAutoSave = viewModel::setMonitorAutoSave,
                     onSetAutoScan = viewModel::setMonitorAutoScan,
                     onSaveLiveDetections = viewModel::saveLiveDetectionsToVault,
+                    onDiscardLiveDetection = viewModel::discardLiveDetection,
                     onClearLiveHistory = viewModel::clearLiveMonitorHistory,
                     onUpdateHunters = {
                         viewModel.updateAllHuntersRoster()

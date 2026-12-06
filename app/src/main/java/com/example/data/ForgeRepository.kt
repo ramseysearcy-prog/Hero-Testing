@@ -38,8 +38,8 @@ class ForgeRepository(private val db: AppDatabase) {
     suspend fun saveItem(item: VaultItem): Long =
         vaultDao.insertItem(item.toEntity())
 
-    suspend fun saveItemsDeduplicated(items: List<VaultItem>): Int {
-        if (items.isEmpty()) return 0
+    suspend fun saveItemsDeduplicated(items: List<VaultItem>): Int = db.withTransaction {
+        if (items.isEmpty()) return@withTransaction 0
         val existing = getAllItemsOnce()
         val existingSignatures = existing.map {
             "${it.kind.name}|${it.slot.name}|${it.tier.name}|${it.stats.signatureKey()}"
@@ -55,7 +55,7 @@ class ForgeRepository(private val db: AppDatabase) {
         if (newEntities.isNotEmpty()) {
             vaultDao.insertItems(newEntities)
         }
-        return newEntities.size
+        newEntities.size
     }
 
     suspend fun deleteItem(id: Long) = vaultDao.deleteItemById(id)
