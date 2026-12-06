@@ -280,14 +280,14 @@ class GameMonitorService : Service() {
         val frameBitmap = bitmap ?: return
         try {
             val rawText = MlKitOcrEngine.recognizeText(frameBitmap)
-            val parsed = EhtOcrParser.parse(rawText)
+            val parsed = EhtOcrParser.parseCaptured(rawText)
 
             LiveMonitorBus.update { it.copy(framesAnalyzed = it.framesAnalyzed + 1) }
 
             if (parsed == null) {
                 if (force) {
                     LiveMonitorBus.update {
-                        it.copy(statusMessage = "Scanned screen: no item/rune stats detected.")
+                        it.copy(statusMessage = "No readable tooltip. Open an item or rune and scan again.")
                     }
                     refreshOverlayAndNotification()
                 }
@@ -378,6 +378,7 @@ class GameMonitorService : Service() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
+        val expandedWidth = minOf(dp(272), resources.displayMetrics.widthPixels - dp(16))
 
         // 1. Ultra-compact collapsed side-edge tab (real small pill hugging right edge)
         val tab = TextView(this).apply {
@@ -426,6 +427,8 @@ class GameMonitorService : Service() {
             isOverlayExpanded = false
             collapsedTabView?.visibility = View.VISIBLE
             expandedCardView?.visibility = View.GONE
+            params.width = WindowManager.LayoutParams.WRAP_CONTENT
+            windowManager?.updateViewLayout(container, params)
         }
         headerRow.addView(titleTv)
         headerRow.addView(collapseBtn)
@@ -523,6 +526,8 @@ class GameMonitorService : Service() {
                         isOverlayExpanded = true
                         tab.visibility = View.GONE
                         card.visibility = View.VISIBLE
+                        params.width = expandedWidth
+                        windowManager?.updateViewLayout(container, params)
                         updateOverlayLabels(LiveMonitorBus.state.value)
                     }
                     true

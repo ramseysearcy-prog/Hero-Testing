@@ -45,6 +45,49 @@ object EhtOcrParser {
     )
     private val decreaseRegex = Regex("""\b(?:decreases?|decreased|reduces?|reduced|lowers?|penalty)\b""")
 
+    private val supremeTitle = Regex("""(?<!\w)(?:\+\d{1,2}\s+)?Supreme\s+\S.*""", RegexOption.IGNORE_CASE)
+    private val itemRank = Regex(
+        """\b(?:Chaos|Abyssal|Original|Primal|Ancient|World Boss|Darkness|Venom|Molen|Ultimate|Legendary|Heroic|Hell)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val gearHeader = Regex(
+        """\b(?:quality|item\s+level|armor\s+type|weapon\s+type|only\s*-\s*weapon)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val footer = Regex(
+        """^(?:(?:empty\s+)?rune\s+slots?|(?:dismantle\s+)?close\b|dismantle\b|(?:\(number of attempts)|the old\b)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val hpStat = Regex("""\bhp\b""")
+    private val joinedStat = Regex("""[,;]\s*(?=(?:increase|decrease|reduce|lower)\b)""", RegexOption.IGNORE_CASE)
+
+    /** A screen capture needs an identifiable tooltip, even if the town HUD contains stat-like text. */
+    fun parseCaptured(rawText: String): ParsedOcrItem? {
+        val lines = rawText.lines().map { it.trim().trimStart('◇', '◈', '○', '●', '•', ' ').trim() }
+        val title = lines.withIndex().firstNotNullOfOrNull { (index, line) ->
+            capturedTitle(line)?.let { index to it }
+        } ?: return null
+        val body = lines.drop(title.first + 1).takeWhile { !footer.containsMatchIn(it) }
+        if (!isRuneTitle(title.second) && body.none { gearHeader.containsMatchIn(it) }) return null
+        val stats = body.flatMap { it.split(joinedStat) }.filter { '%' in it }
+        if (stats.isEmpty()) return null
+        return parse((listOf(title.second) + stats).joinToString("\n"))
+            ?.copy(rawOcrText = (listOf(title.second) + body).joinToString("\n").trim())
+    }
+
+    private fun capturedTitle(line: String): String? {
+        if (line.startsWith("Detected ", ignoreCase = true)) return null
+        if (line.length !in 4..100 || '%' in line || gearHeader.containsMatchIn(line)) return null
+        if (footer.containsMatchIn(line)) return null
+        supremeTitle.find(line)?.value?.let { return it }
+        if (isRuneTitle(line)) return line
+        return line.takeIf { itemRank.containsMatchIn(it) && detectGearSlot(it.lowercase()) != null }
+    }
+
+    private val runeTitle = Regex("""^(?:Rune of \S.*|[\w+' -]+ Rune)$""", RegexOption.IGNORE_CASE)
+
+    private fun isRuneTitle(line: String): Boolean = runeTitle.matches(line)
+
     fun parse(rawText: String): ParsedOcrItem? {
         if (rawText.isBlank()) return null
 
@@ -55,23 +98,26 @@ object EhtOcrParser {
 
         if (normalizedLines.isEmpty()) return null
 
-        val fullLower = normalizedLines.joinToString("\n").lowercase()
 
         val isRune = detectIsRune(normalizedLines)
         val kind = if (isRune) ItemKind.RUNE else ItemKind.GEAR
-        val slot = if (isRune) GearSlot.RUNE else detectGearSlot(fullLower)
-        val tier = detectTier(fullLower)
+        val title = normalizedLines.firstNotNullOfOrNull(::capturedTitle)
+        val header = (title ?: normalizedLines.first()).lowercase()
+        val slot = if (isRune) GearSlot.RUNE else detectGearSlot(header)
+            ?: normalizedLines.drop(1).take(3).firstNotNullOfOrNull { detectGearSlot(it.lowercase()) }
+            ?: GearSlot.WEAPON
+        val tier = detectTier(header)
         val enhancement = detectEnhancement(normalizedLines)
         val stats = extractStats(normalizedLines)
         val statCount = stats.nonZeroEntries().size
 
         // Strict HUD noise rejection for live screen monitoring / scrolling video OCR:
         // Must contain at least 1 valid EHT stat AND (2+ stats OR explicit slot/tier/rune clue).
-        val hasStrongKeyword = isRune || hasExplicitSlotOrTierKeyword(fullLower)
+        val hasStrongKeyword = isRune || title != null || hasExplicitSlotOrTierKeyword(header)
         if (statCount == 0) return null
         if (statCount == 1 && !hasStrongKeyword) return null
 
-        val name = extractItemName(normalizedLines, kind, slot, tier)
+        val name = title?.replace(enhancementRegex, "")?.trim() ?: extractItemName(normalizedLines, kind, slot, tier)
         val confidence = computeConfidence(statCount, hasStrongKeyword, name)
 
         val dedupSig = "${kind.name}|${slot.name}|${tier.name}|${stats.signatureKey()}"
@@ -95,7 +141,7 @@ object EhtOcrParser {
             header.any { "stone" in it && "weapon" !in it }
     }
 
-    private fun detectGearSlot(fullLower: String): GearSlot {
+    private fun detectGearSlot(fullLower: String): GearSlot? {
         return when {
             fullLower.containsAny("weapon", "sword", "axe", "bow", "staff", "wand", "hammer", "mace", "scythe", "blade", "dagger", "spear") -> GearSlot.WEAPON
             fullLower.containsAny("armor", "plate", "robe", "mail", "chest", "tunic", "vest", "cuirass") -> GearSlot.ARMOR
@@ -105,7 +151,7 @@ object EhtOcrParser {
             fullLower.containsAny("necklace", "amulet", "pendant", "choker", "collar") -> GearSlot.NECKLACE
             fullLower.containsAny("ring", "band", "signet") -> GearSlot.RING
             fullLower.containsAny("belt", "sash", "girdle", "waist") -> GearSlot.BELT
-            else -> GearSlot.WEAPON
+            else -> null
         }
     }
 
@@ -159,7 +205,7 @@ object EhtOcrParser {
 
     private fun extractStats(lines: List<String>): StatMap {
         var map = StatMap()
-        for (rawLine in lines) {
+        for (rawLine in lines.flatMap { it.split(joinedStat) }) {
             val line = rawLine
                 .replace("O%", "0%")
                 .replace("o%", "0%")
@@ -237,7 +283,7 @@ object EhtOcrParser {
                         if (v != 0f) map = map.copy(defPct = map.defPct + v)
                     }
                 }
-                lower.containsAny("max hp", "hp +", "hp%", "health") -> {
+                hpStat.containsMatchIn(lower) || lower.contains("health") -> {
                     val v = extractPercentValue(line, maxCap = 80f)
                     if (v != 0f) map = map.copy(hpPct = map.hpPct + v)
                 }

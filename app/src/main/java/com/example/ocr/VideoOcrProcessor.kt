@@ -78,7 +78,7 @@ object VideoOcrProcessor {
                         val text = MlKitOcrEngine.recognizeText(scaled)
                         if (text.isNotBlank()) {
                             lastRawText = text
-                            val parsed = EhtOcrParser.parse(text)
+                            val parsed = EhtOcrParser.parseCaptured(text)
                             if (parsed != null && seenSignatures.add(parsed.dedupSignature)) {
                                 detected.add(parsed)
                             }
@@ -113,7 +113,7 @@ object VideoOcrProcessor {
                 if (scaled !== bitmap) bitmap.recycle()
                 try {
                     val rawText = MlKitOcrEngine.recognizeText(scaled)
-                    val parsed = EhtOcrParser.parse(rawText)
+                    val parsed = EhtOcrParser.parseCaptured(rawText)
                     Result.success(parsed to rawText)
                 } finally {
                     scaled.recycle()
